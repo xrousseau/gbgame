@@ -1,0 +1,4 @@
+build/
+tools/
+*.tap
+__pycache__/
