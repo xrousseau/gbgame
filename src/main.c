@@ -3,8 +3,8 @@
 // The road scrolls upward forever. It winds, splits around grass islands, climbs and
 // drops over hills and has water gaps you must jump. The car follows its lane on its
 // own; Up/Down set the throttle, hills slow you down or speed you up. Jump (A) onto
-// other cars to smash them; a jump flies straight ahead, so jump just before a bend to
-// cut across to a road beyond it (land on grass and you crash).
+// other cars to smash them. Hill jumps follow the lane. On flat roads you can
+// jump straight across a bend to a road beyond it (land on grass and you crash).
 // Touching a car on the ground or landing in water costs a life.
 // Collect ten different flags to clear a stage; each stage gets busier.
 //
@@ -80,6 +80,9 @@ static uint8_t pursuer, chase_timer, rear_gap, shots_left, warn_t;
 static uint8_t pulse_t, pulse_speed, pulse_lane;
 static uint16_t pulse_y;
 static uint8_t pulse_passed;
+static uint8_t hill_jump;
+static uint8_t flash_id, flash_time;
+static uint16_t until_life;
 
 // ---------------------------------------------------------------- text
 
@@ -106,7 +109,7 @@ static void draw_hud(void) {
     set_win_tiles(0, 0, 12, 1, tbuf);
     print_num(17, 0, seconds_left, 2, 1);
     print_at(0, 1, "SC", 1); print_num(2, 1, score, 5, 1); print_at(7, 1, "0", 1);
-    print_at(10, 1, "L", 1); print_num(11, 1, lives, 1, 1);
+    print_at(10, 1, "L", 1); print_num(11, 1, lives, 2, 1);
     print_at(15, 1, "S", 1); print_num(16, 1, stage, 2, 1);
 }
 
@@ -114,14 +117,21 @@ static void reset_flags(void) {
     uint8_t i;
     for (i = 0; i < FLAGS_PER_STAGE; i++) collected[i] = 0;
     for (i = 0; i < MAX_FLAGS; i++) flags[i].active = 0;
-    flags_got = next_flag = 0;
+    flash_time = flags_got = next_flag = 0;
     seconds_left = BONUS_SECONDS;
     flag_timer = 60;
     hud_dirty = 1;
 }
 
 static void add_score(uint16_t pts) {
-    if (score < 65535 - pts) score += pts; else score = 65535;
+    // Score units are tens. A single award is at most 900 units.
+    if (pts > 65535u - score) pts = 65535u - score;
+    score += pts;
+    if (pts >= until_life) {
+        lives++;
+        until_life += 1000;
+    }
+    until_life -= pts;
     hud_dirty = 1;
 }
 
@@ -273,8 +283,10 @@ static void draw_player(void) {
     }
     h = drive.air ? (jump_height[drive.air - 1] + 1) >> 1 : 0;
     {
-        int8_t d = drive.air ? jump_dir : ROW_AT(cam + PLAYER_DY)->d[p_lane];
-        put16(OAM_PLAYER, d ? SPR_BUGGY_DIAG : SPR_PLAYER, px, PLAYER_SY - h, d < 0 ? S_FLIPX : 0);
+        int8_t d = drive.air && !hill_jump ? jump_dir : ROW_AT(cam + PLAYER_DY)->d[p_lane];
+        uint8_t tile = d ? SPR_BUGGY_DIAG : SPR_PLAYER;
+        if (cam & 2) tile += ROLL_OFFSET;
+        put16(OAM_PLAYER, tile, px, PLAYER_SY - h, d < 0 ? S_FLIPX : 0);
     }
     if (drive.air) {
         set_sprite_tile(OAM_SHADOW, SPR_SHADOW);
@@ -292,6 +304,7 @@ static void draw_player(void) {
 
 static void crash_player(void) {
     crash_t = CRASH_FRAMES;
+    music_stop();
     drive.air = 0;
     speed = 0;
     sfx_crash();
@@ -346,6 +359,16 @@ static void spawn_flag(void) {
     }
 }
 
+static void collect_flag(Flag *flag) {
+    flag->active = 0;
+    collected[flag->id] = 1;
+    flash_id = flag->id;
+    flash_time = 30;
+    flags_got++;
+    add_score(10);
+    sfx_flag();
+}
+
 // Called when a jump ends: smash any car underneath, else check the ground.
 static void land(uint16_t py) {
     uint8_t i, j;
@@ -357,18 +380,19 @@ static void land(uint16_t py) {
             e->boom = 24; e->vel = 0;
             for (j = 0; j < MAX_FLAGS; j++) {
                 if (flags[j].active && flags[j].carrier == i + 1) {
-                    flags[j].active = 0;
-                    collected[flags[j].id] = 1;
-                    flags_got++;
-                    add_score(10);
+                    collect_flag(&flags[j]);
                 }
             }
             add_score(50);
             sfx_smash();
-            p_lane = e->lane;
         }
     }
 
+    // Keep the selected exit even when two lanes meet at touchdown.
+    if (hill_jump) {
+        if (!invuln_t && (ROW_AT(py)->water & (1u << p_lane))) crash_player();
+        return;
+    }
     // Snap to the closest of up to four road centres after a free jump.
     {
         uint8_t distance = 255;
@@ -529,12 +553,17 @@ static void update_enemies(uint16_t py, uint8_t advanced) {
         else {
             int8_t d = ROW_AT(e->wy)->d[e->lane];
             uint8_t prop = S_PALETTE;
-            if (e->vel < 0) { prop |= S_FLIPY; d = -d; }
+            uint8_t tile;
+            // Front and rear views are drawn on the same road diagonal.
             if (d < 0) prop |= S_FLIPX;
             if (pursuer == i + 1)
-                put16(OAM_ENEMY + i * 4, d ? SPR_PURSUER_DIAG : SPR_PURSUER, e->x, cy, prop);
+                tile = d ? SPR_PURSUER_DIAG : SPR_PURSUER;
+            else if (e->vel < 0)
+                tile = d ? SPR_TRUCK_FRONT_DIAG : SPR_TRUCK_FRONT;
             else
-                put16(OAM_ENEMY + i * 4, d ? SPR_TRUCK_DIAG : SPR_ENEMY, e->x, cy, prop);
+                tile = d ? SPR_TRUCK_DIAG : SPR_ENEMY;
+            if (e->wy & 2) tile += ROLL_OFFSET;
+            put16(OAM_ENEMY + i * 4, tile, e->x, cy, prop);
         }
     }
 }
@@ -561,11 +590,8 @@ static void update_flags(uint16_t py) {
         if (sy > 143 + FLAG_RETENTION - PLAYER_DY + 16) { f->active = 0; hide_sprites(n, 2); continue; }
         if (!f->carrier && !crash_t && !drive.air &&
             ABS16((int16_t)f->x - (int16_t)px) < 10 && ABS16((int16_t)(f->wy - py)) < 14) {
-            f->active = 0; hide_sprites(n, 2);
-            collected[f->id] = 1;
-            flags_got++;
-            add_score(10);
-            sfx_flag();
+            hide_sprites(n, 2);
+            collect_flag(f);
             continue;
         }
         hy = sy + 8;
@@ -598,8 +624,15 @@ static void hide_message(void) {
     }
 }
 
+static void flash_flag(void) {
+    if (!flash_time) return;
+    --flash_time;
+    set_win_tile_xy(flash_id, 0, (flash_time & 8) ? T_BLANK : T_PENNANT + 1);
+}
+
 static void wait_frames(uint8_t n) {
-    while (n--) vsync();
+    // Finish the last pickup even while stage-clear suspends music.
+    while (n--) { vsync(); sfx_tick(); flash_flag(); }
 }
 
 static void start_round(void);
@@ -607,23 +640,18 @@ static void start_round(void);
 static void stage_clear(void) {
     sfx_engine_off();
     HIDE_SPRITES;
-    sfx_flag();
     show_message("STAGE CLEAR!", 4);
     print_at(4, msg_row(8), "BONUS", 0);
     print_num(10, msg_row(8), (uint16_t)seconds_left * 100, 4, 0);
     add_score((uint16_t)seconds_left * 10);
-    wait_frames(120);
+    draw_hud();
+    wait_frames(22); // let the tenth flag's chime finish
+    flash_time = 1;
+    flash_flag();
+    sfx_victory();
     if (stage < 99) stage++;
     if (++route_id == ROUND_COUNT) route_id = 4;  // C64 loops rounds 5 through 12
     start_round();
-    if (stage >= 3) {
-        if (stage == 4 || stage == 7) {
-            show_message(stage == 4 ? "REAR ATTACK!" : "TWO SHOTS!", 4);
-            print_at(4, msg_row(8), "A TO DODGE", 0);
-        } else show_message("SMASH TRUCK 9", 4);
-        wait_frames(90);
-        hide_message();
-    }
     SHOW_SPRITES;
     clock_tick = sys_time;
 }
@@ -658,29 +686,35 @@ static void pause_game(void) {
 
 static void title(void) {
     uint16_t seed = 0;
+    uint16_t phase = 0;
+    uint8_t keys;
     DISPLAY_OFF;
     racing = 0;
     HIDE_WIN;
     hide_sprites(0, 40);
     SCX_REG = 0; SCY_REG = 0;
-    fill_bkg_rect(0, 0, 32, 32, T_GRASS);
-    fill_bkg_rect(2, 2, 16, 3, T_BLANK);
-    print_at(5, 3, "HOP RACER", 0);
-    fill_bkg_rect(1, 8, 18, 9, T_BLANK);
-    print_at(5, 9, "PUSH START", 0);
-    print_at(2, 10, "GET FLAGS 0 TO 9", 0);
-    print_at(2, 11, "A       JUMP", 0);
-    print_at(2, 12, "L/R     FORKS", 0);
-    print_at(2, 13, "UP      GAS", 0);
-    print_at(2, 14, "DOWN    BRK/REV", 0);
-    print_at(4, 16, "HI", 0);
-    print_num(7, 16, hiscore, 5, 0);
-    print_at(12, 16, "0", 0);
-    put16(OAM_PLAYER, SPR_PLAYER, 80, 52, 0);
+    fill_bkg_rect(0, 0, 32, 32, T_BLANK);
+    gfx_title();
+    print_at(5, 12, "PUSH START", 0);
+    print_at(1, 14, "UP GAS      A JUMP", 0);
+    print_at(1, 15, "DOWN BRAKE L/R FORK", 0);
+    print_at(5, 17, "HI", 0);
+    print_num(8, 17, hiscore, 5, 0);
+    print_at(13, 17, "0", 0);
     SHOW_BKG; SHOW_SPRITES;
     DISPLAY_ON;
     sfx_engine_off();
-    while (!(joypad() & J_START)) { seed++; vsync(); }
+    music_start(1);
+    while (!((keys = joypad()) & J_START)) {
+        seed++;
+        vsync();
+        phase += PAL_RATE;
+        if (phase >= DMG_RATE) {
+            phase -= DMG_RATE;
+            music_tick(keys);
+        }
+    }
+    music_stop();
     initrand(seed ^ ((uint16_t)DIV_REG << 8));
     waitpadup();
 }
@@ -690,6 +724,7 @@ static void start_round(void) {
     uint8_t i;
     DISPLAY_OFF;
     hide_sprites(0, 40);
+    if (stage == 1) gfx_load();
     cam_frac = dist_acc = backtrack = 0;
     cam = 32768u + 57 - PLAYER_DY;
     // Round 10 opens immediately before the broken left spur.
@@ -715,13 +750,61 @@ static void start_round(void) {
     racing = 1;
     SHOW_WIN;
     DISPLAY_ON;
+    show_message("ROUND", 6);
+    print_num(12, msg_row(7), stage, 2, 0);
+    if (stage <= 2) print_at(4, msg_row(8), stage == 1 ? "GET 10 FLAGS" : "ONCOMING CARS", 0);
+    else if (stage == 4 || stage == 7 || stage == 10)
+        print_at(4, msg_row(8), stage == 4 ? "A TO DODGE" :
+            stage == 7 ? "TWO SHOTS!" : "FASTER CHASE", 0);
+    else if (stage >= 3) print_at(4, msg_row(8), "SMASH TRUCK 9", 0);
+    sfx_round();
+    wait_frames(stage >= 3 ? 66 : 36);
+    hide_message();
+    music_start(0);
     sfx_engine_on();
 
     clock_tick = sys_time;
 }
 
-// One C64 tick. Input continues to affect speed in flight. The car
-// holds its launch heading until the original height table runs out.
+// Predict travel on a flat approach assuming the current throttle is held.
+// Skip the remaining ticks once the car reaches full speed.
+static uint8_t jump_distance(int8_t gas) {
+    Drive probe = drive;
+    uint8_t ticks = sizeof(jump_height), units = cam_frac;
+    while (ticks >= probe.countdown) {
+        if (probe.countdown == 1 && probe.delay < 32 && gas >= 0) {
+            units += ticks;
+            break;
+        }
+        ticks -= probe.countdown;
+        units++;
+        change_speed(&probe, gas, 0);
+        if (probe.reverse) break;
+    }
+    return units >> 1;
+}
+
+// A hill ahead must not block a corner cut onto another road. Only
+// guide an approach if the projected straight flight would miss the road.
+static uint8_t guide_jump(uint16_t py, int8_t gas) {
+    uint16_t y, end;
+    uint8_t i, distance;
+    int16_t x;
+    if (last_slope || slope_at(py)) return 1;
+    distance = jump_distance(gas);
+    end = py + distance;
+    for (y = (py & 0xfff8u) + 8u; y <= end; y += 8u) {
+        if (!slope_at(y)) continue;
+        x = (int16_t)px + jump_dir * distance;
+        for (i = 0; i < ROW_AT(end)->count; i++) {
+            if (ABS16((int16_t)lane_x(end, i) - x) <= 9) return 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+// One C64 tick. Hill jumps track the road through the crest and landing.
 static void tick_player(uint8_t keys) {
     uint16_t from = cam + PLAYER_DY;
     uint8_t was_air = drive.air;
@@ -744,8 +827,8 @@ static void tick_player(uint8_t keys) {
                 lap_row--;
                 cache_row(-6);
             }
-            p_lane = follow(from, cam + PLAYER_DY, p_lane, was_air ? 0 : keys);
-            if (was_air) {
+            p_lane = follow(from, cam + PLAYER_DY, p_lane, was_air && !hill_jump ? 0 : keys);
+            if (was_air && !hill_jump) {
                 int16_t x = (int16_t)px + jump_dir * step;
                 px = x < 2 ? 2 : x > 158 ? 158 : (uint8_t)x;
             } else px = lane_x(cam + PLAYER_DY, p_lane);
@@ -754,6 +837,7 @@ static void tick_player(uint8_t keys) {
     if (!was_air && drive.air) {
         int8_t d = ROW_AT(cam + PLAYER_DY)->d[p_lane];
         jump_dir = d > 0 ? 1 : d < 0 ? -1 : 0;
+        hill_jump = guide_jump(cam + PLAYER_DY, gas);
         sfx_jump();
     } else if (was_air && !drive.air) {
         land(cam + PLAYER_DY);
@@ -767,6 +851,7 @@ static void play(void) {
     uint8_t i, keys, prev = 0, moved, elapsed;
     uint16_t py, now;
     lives = START_LIVES;
+    until_life = 1000;
     stage = 1;
     score = route_id = 0;
     start_round();
@@ -800,6 +885,7 @@ static void play(void) {
         last_frame = now;
         py = cam + PLAYER_DY;
         if (crash_t) {
+            sfx_tick();
             if (--crash_t == 0) {
                 lives--;
                 hud_dirty = 1;
@@ -817,6 +903,7 @@ static void play(void) {
                 pal_phase += PAL_RATE;
                 if (pal_phase >= DMG_RATE) {
                     pal_phase -= DMG_RATE;
+                    music_tick(keys);
                     tick_player(keys);
                 }
             }
@@ -851,6 +938,7 @@ static void play(void) {
 
         if (flags_got >= FLAGS_PER_STAGE) { draw_hud(); stage_clear(); last_frame = sys_time; }
         if (hud_dirty) { draw_hud(); hud_dirty = 0; }
+        flash_flag();
         sfx_engine((uint8_t)ABS16(speed), crash_t || drive.air || last_slope < 0 ? 0 : (uint8_t)last_slope, frame);
         prev = keys;
     }

@@ -31,6 +31,25 @@ static void change_speed(Drive *d, int8_t gas, int8_t slope) {
     uint8_t delta = d->increment * 2;
     uint8_t crossed = 0;
     uint8_t *period;
+    // Low gear for uphill restarts. Brake a backward roll before engaging
+    // forward drive, then build speed to half pace. Faster climbs retain
+    // the PAL response. Larger periods mean slower travel.
+    if (slope > 0 && gas > 0 && (d->reverse || d->forward >= 32)) {
+        if (d->reverse && d->backward < 112) {
+            d->backward += delta;
+            d->delay = d->backward;
+        } else {
+            if (d->reverse || d->forward > 96) d->forward = 96;
+            else if (d->forward > 32) {
+                d->forward -= d->increment;
+                if (d->forward < 32) d->forward = 32;
+            }
+            d->reverse = d->rollback = 0;
+            d->backward = 176;
+            d->delay = d->forward;
+        }
+        goto set_countdown;
+    }
     if (gas) {
         uint8_t *against = gas > 0 ? &d->backward : &d->forward;
         uint8_t *with = gas > 0 ? &d->forward : &d->backward;
@@ -61,6 +80,7 @@ static void change_speed(Drive *d, int8_t gas, int8_t slope) {
         } else if (*period >= 32) *period -= delta;
         d->delay = *period;
     }
+set_countdown:
     if (d->delay < 16) d->delay = 18;
     d->countdown = d->delay >> 4;
     d->increment = d->countdown * 2;

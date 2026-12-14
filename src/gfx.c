@@ -7,8 +7,18 @@ extern const uint8_t art_bg[], art_player[], art_enemy[], art_boom[], art_shadow
                      art_flag[], art_font[], art_tree[], art_pond[], art_buggy_diag[], art_truck_diag[];
 
 extern const uint8_t art_pursuer[], art_pursuer_diag[], art_warning[], art_pulse[];
+extern const uint8_t art_truck_front[], art_truck_front_diag[];
+extern const uint8_t roll_player[], roll_buggy_diag[], roll_enemy[], roll_truck_diag[],
+    roll_truck_front[], roll_truck_front_diag[], roll_pursuer[], roll_pursuer_diag[];
 
 static uint8_t tilebuf[16];
+
+void gfx_title(void) {
+    extern const uint8_t title_count, title_tiles[], title_map[];
+    set_bkg_data(2, title_count > 126 ? 126 : title_count, title_tiles);
+    if (title_count > 126) set_bkg_data(174, title_count - 126, title_tiles + 126 * 16);
+    set_bkg_tiles(0, 0, 20, 11, title_map);
+}
 
 #if LAND_TILES + 48 > T_PENNANT
 #error Terrain overlaps HUD icons
@@ -63,6 +73,8 @@ void gfx_load(void) {
     set_bkg_data((uint8_t)(T_TREE + 4u), 4, art_pond);
     set_sprite_data(SPR_BUGGY_DIAG, 4, art_buggy_diag);
     set_sprite_data(SPR_TRUCK_DIAG, 4, art_truck_diag);
+    set_sprite_data(SPR_TRUCK_FRONT, 4, art_truck_front);
+    set_sprite_data(SPR_TRUCK_FRONT_DIAG, 4, art_truck_front_diag);
     set_sprite_data(SPR_PURSUER, 4, art_pursuer);
     set_sprite_data(SPR_PURSUER_DIAG, 4, art_pursuer_diag);
     set_sprite_data(SPR_ALERT, 2, art_warning);
@@ -72,6 +84,14 @@ void gfx_load(void) {
     set_sprite_data(SPR_BOOM,   4, art_boom);
     set_sprite_data(SPR_SHADOW, 2, art_shadow);
     set_sprite_data(SPR_FLAG,   2, art_flag);
+    set_sprite_data(ROLL_OFFSET + SPR_PLAYER, 4, roll_player);
+    set_sprite_data(ROLL_OFFSET + SPR_BUGGY_DIAG, 4, roll_buggy_diag);
+    set_sprite_data(ROLL_OFFSET + SPR_ENEMY, 4, roll_enemy);
+    set_sprite_data(ROLL_OFFSET + SPR_TRUCK_DIAG, 4, roll_truck_diag);
+    set_sprite_data(ROLL_OFFSET + SPR_TRUCK_FRONT, 4, roll_truck_front);
+    set_sprite_data(ROLL_OFFSET + SPR_TRUCK_FRONT_DIAG, 4, roll_truck_front_diag);
+    set_sprite_data(ROLL_OFFSET + SPR_PURSUER, 4, roll_pursuer);
+    set_sprite_data(ROLL_OFFSET + SPR_PURSUER_DIAG, 4, roll_pursuer_diag);
 }
 
 uint8_t char_tile(char c) {

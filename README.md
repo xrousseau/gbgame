@@ -2,6 +2,11 @@
 
 A jump-and-smash racer for the original Game Boy (DMG), written in C with GBDK-2020.
 
+[Download Hop Racer v1.0 for Game Boy](https://github.com/xrousseau/gbgame/releases/download/v1.0/hopracer.gb)
+
+The cartridge is 32 KiB. Load the ROM in a Game Boy emulator or copy it to a flash cartridge.
+Each round opens with a short musical cue before the bonus clock starts.
+
 ## Circuit
 
 The 12 circuits follow the section sequences from the supplied Commodore 64
@@ -25,14 +30,29 @@ left on the 90-second bonus clock. You can keep racing at zero.
 ## Driving
 - **Left / Right** — Hold a direction as the roads meet to choose an exit. Between junctions the buggy follows the road.
 - **Up / Down** — Hold Up to accelerate forward. Hold Down to brake and then reverse. Releasing the pad on level ground preserves your speed and direction. Hold Up to come out of reverse. You can back through a whole lap.
-- **A** — Jump while driving forward. Release A after landing before jumping again. The flight lasts about 1.5 seconds. You can accelerate or brake in midair, but your heading is locked. Watch the shadow to judge touchdown.
+- **A** — Jump while driving forward. Release A after landing before jumping again. The flight lasts about 1.5 seconds. Launch just before a corner to jump straight onto another road, even if it leads uphill. Keep your throttle steady to reach the predicted landing. Hill starts follow the lane, as do approaches where the projected jump would miss every road on the slope. Watch the shadow to judge touchdown.
 - **Start** — Pause or resume.
+- **Select** — Toggle music on the title screen or during a race. The engine and effects stay audible.
+
+## Music
+The two voices follow the 64-step phrase from the supplied C64 tape.
+The title plays it at twice the opening race tempo. The Game Boy wave
+channel plays a triangle melody. A quiet pulse channel plays the harmony
+and gives way to jumps, flag pickups and warnings. The engine has its
+own pulse channel, and impacts use the noise channel.
+
+With PyBoy installed, run `python scripts/test_music.py` after building the ROM.
+
+## Hills and traffic
 
 White climbs slow the buggy and grey descents with white edge stripes speed it up.
 The rock walls below raised roads show their height. Keep accelerating uphill
-or the buggy can roll back. Use A to launch a jump at a crest.
+or the buggy can roll back. Hold **Up** to brake the rollback and climb
+again in low gear. This hill-start assist is specific to the Game Boy version.
+Use A to launch a jump at a crest.
 
-You start with three lives. Jump gaps and traffic, and land on a truck for 500 points.
+You start with three lives and earn another every 10,000 points, including time bonuses.
+The matching pennant flashes when you collect a flag. Jump gaps and traffic, and land on a truck for 500 points.
 Ground collisions, grass landings and water cost a life. Oncoming traffic starts in stage 2.
 From stage 3, **flag 9 rides on a truck**. Land on that truck to claim it.
 
@@ -59,6 +79,12 @@ It builds a separate test ROM and checks the movement, speed registers, gear
 and jump samples against six recorded VICE traces. The hill test forces
 an uphill grade on the starting road to isolate rollback.
 
+Run `python scripts/test_hill_jumps.py` to check landings and corner cuts.
+`python scripts/test_release.py` verifies the cartridge header, scrolls a lap of
+each circuit with hazards suppressed, and checks bonus lives and the layout loop.
+It tests live double-shot dodges in rounds 7 and 10 separately. The emulator
+tests use RAM addresses from the GBDK 4.6.0 build.
+
 ## Layout
 - `src/drive.h` — PAL speed counters, direction changes, hill response and jump table
 - `src/main.c` — scrolling, junctions, player, cars, flags and game screens
@@ -67,7 +93,7 @@ an uphill grade on the starting road to isolate rollback.
 - `art/art.txt` — sprites, landmarks and font as ASCII art (`.` `:` `+` `#` = 4 shades). Edit this, then build.
 - `scripts/pack_art.py` — packs the art into `src/art_data.c` as Game Boy 2-bit tiles. The build regenerates both the art and course when Python is available.
 - `src/gfx.c` — loads the precomputed terrain and sprite tiles and generates the numbered flag signs
-- `src/sfx.c` — sound effects and engine hum
+- `src/sfx.c` — music, sound effects and engine hum
 - `tools/gbdk/` — GBDK-2020 4.6.0 toolchain (docs: `gbdk_manual.pdf`, samples: `examples/gb`)
 - `tools/sameboy/` — SameBoy 1.0.5 emulator
 

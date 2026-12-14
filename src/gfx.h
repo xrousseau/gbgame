@@ -28,8 +28,12 @@
 #define SPR_PURSUER_DIAG 38
 #define SPR_ALERT 42
 #define SPR_PULSE 44
+#define SPR_TRUCK_FRONT 46
+#define SPR_TRUCK_FRONT_DIAG 50
+#define ROLL_OFFSET 54
 
 void gfx_load(void);
+void gfx_title(void);
 uint8_t char_tile(char c);
 
 #endif

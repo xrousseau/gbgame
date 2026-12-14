@@ -56,13 +56,35 @@ for sequence in cases.values():
     source += 'reset_drive(&car); drive_tick(&car,1,0,0);\n'
     for args in sequence:
         source += 'run(%d,%d,%d,%d);\n' % (args if len(args)==4 else args+(0,))
-source += '*(volatile uint8_t *)0xc1ff = 42; while(1) vsync(); }'
+source += """
+    // The final reference case leaves the car in reverse. Recreate the
+    // hill test, allowing various amounts of rollback before using Up.
+    for (uint8_t wait = 0; wait < 4; wait++) {
+        reset_drive(&car);
+        if (wait) {
+            for (uint8_t i = 0; i < 51; i++) drive_tick(&car,1,0,0);
+            for (uint8_t i = 0; i < 21; i++) drive_tick(&car,1,1,0);
+            for (uint8_t i = 0; i < wait * 32; i++) drive_tick(&car,0,1,0);
+            if (!car.reverse) while(1) vsync();
+        }
+        int8_t distance = 0;
+        for (uint8_t i = 0; i < 100; i++) {
+            int8_t step = drive_tick(&car,1,1,0);
+            if (i >= 40 && step < 0) while(1) vsync();
+            distance += step;
+        }
+        *(volatile int8_t *)(0xc1f0 + wait) = distance;
+    }
+    *(volatile uint8_t *)0xc1ff = 42;
+    while(1) vsync();
+}
+"""
 (build/'drive_test.c').write_text(source)
 subprocess.run([root/'tools/gbdk/bin/lcc.exe','-Isrc','-o','build/drive_test.gb',
                 'build/drive_test.c'],cwd=root,check=True)
 gb = PyBoy(str(build/'drive_test.gb'),window='null',sound_emulated=False)
 gb.set_emulation_speed(0)
-gb.tick(200,False)
+gb.tick(300,False)
 assert gb.memory[0xc1ff] == 42
 pos = 0xc200
 for name,sequence in cases.items():
@@ -72,5 +94,9 @@ for name,sequence in cases.items():
     assert sha256(actual).hexdigest() == expected[name], name
     print(name,frames,'matching frames')
     pos = end
+for wait in range(4):
+    distance = gb.memory[0xc1f0 + wait]
+    assert 10 <= distance <= 100, (wait, distance)
+    print('Uphill restart', wait, 'net forward steps after two seconds:', distance)
 gb.stop(False)
 
